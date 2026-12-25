@@ -1,0 +1,30 @@
+name: STM32 Firmware Build Automation
+# જ્યારે પણ મેઇન બ્રાન્ચમાં કોડ પુશ થાય કે PR ઓપન થાય ત્યારે આ રન થશેon:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    # ૧. ગિટહબ સર્વર પર તમારો કોડ લાવવા માટે
+    - name: Checkout Code
+      uses: actions/checkout@v4
+
+    # ૨. એમ્બેડેડ ક્રોસ-કમ્પાઇલર (arm-none-eabi-gcc) ઇન્સ્ટોલ કરવા માટે
+    - name: Install ARM Toolchain
+      uses: carlosperate/arm-none-eabi-gcc-action@v1
+      with:
+        release: '10.3-2021.10'
+
+    # ૩. મેક ટૂલ (Make) ઇન્સ્ટોલ કરવા માટે
+    - name: Install Build Tools
+      run: sudo apt-get update && sudo apt-get install -y make
+
+    # ૪. કોડને કમ્પાઇલ કરવા માટે (STM32CubeIDE જનરેટેડ મેકફાઇલ રન કરશે)
+    - name: Build Firmware
+      run: |
+        cd Debug
+        make all
