@@ -1,5 +1,5 @@
 name: STM32 Firmware Build Automation
-# જ્યારે પણ મેઇન બ્રાન્ચમાં કોડ પુશ થાય કે PR ઓપન થાય ત્યારે આ રન થશેon:
+
   push:
     branches: [ "main" ]
   pull_request:
