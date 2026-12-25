@@ -1,30 +1,89 @@
 name: STM32 Firmware Build Automation
-
+on:
   push:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-    # ૧. ગિટહબ સર્વર પર તમારો કોડ લાવવા માટે
+    # ૧. ગિટહબ સર્વર પર સોર્સ કોડ લાવવા માટે
     - name: Checkout Code
       uses: actions/checkout@v4
 
-    # ૨. એમ્બેડેડ ક્રોસ-કમ્પાઇલર (arm-none-eabi-gcc) ઇન્સ્ટોલ કરવા માટે
+    # ૨. STM32F103 (Cortex-M3) માટે ARM ક્રોસ-કમ્પાઇલર ઇન્સ્ટોલ કરવા માટે
     - name: Install ARM Toolchain
       uses: carlosperate/arm-none-eabi-gcc-action@v1
       with:
         release: '10.3-2021.10'
 
-    # ૩. મેક ટૂલ (Make) ઇન્સ્ટોલ કરવા માટે
-    - name: Install Build Tools
-      run: sudo apt-get update && sudo apt-get install -y make
-
-    # ૪. કોડને કમ્પાઇલ કરવા માટે (STM32CubeIDE જનરેટેડ મેકફાઇલ રન કરશે)
+    # ૩. કોડ કમ્પાઇલ કરીને ઓટોમેટિક HEX અને BIN ફાઇલ જનરેટ કરવી
     - name: Build Firmware
       run: |
-        cd Debug
-        make all
+        mkdir -p build_out
+        
+        # બધી જ .c અને .s (Startup assembly) ફાઇલો શોધવી
+        C_SOURCES=$(find . -name "*.c" -not -path "./build_out/*")
+        S_SOURCES=$(find . -name "*.s" -not -path "./build_out/*")
+        
+        # બધા જ ઇન્ક્લુડ ફોલ્ડર્સ (.h ફાઇલો માટે) શોધવા
+        INC_DIRS=$(find . -type d -not -path '*/.*' -not -path './build_out*')
+        INCLUDES=""
+        for dir in $INC_DIRS; do
+          if ls "$dir"/*.h >/dev/null 2>&1; then
+            INCLUDES="$INCLUDES -I$dir"
+          fi
+        done
+        
+        MCU_FLAGS="-mcpu=cortex-m3 -mthumb"
+        DEFINES="-DSTM32F103xB -DUSE_HAL_DRIVER"
+        CFLAGS="$MCU_FLAGS $DEFINES $INCLUDES -O0 -g3 -Wall -c -ffunction-sections -fdata-sections"
+        
+        echo "C ફાઇલો કમ્પાઇલ થઈ રહી છે..."
+        for file in $C_SOURCES; do
+          # ફાઇલના પાથ મુજબ યુનિક નામ આપવું જેથી ફાઇલ ઓવરરાઇટ ન થાય
+          safe_name=$(echo "$file" | sed 's|^\./||; s|/|_|g')
+          obj="build_out/${safe_name%.c}.o"
+          echo "Compiling C: $file"
+          arm-none-eabi-gcc $CFLAGS "$file" -o "$obj"
+        done
+
+        echo "Startup (.s) ફાઇલો કમ્પાઇલ થઈ રહી છે..."
+        for file in $S_SOURCES; do
+          safe_name=$(echo "$file" | sed 's|^\./||; s|/|_|g')
+          obj="build_out/${safe_name%.s}.o"
+          echo "Compiling ASM: $file"
+          arm-none-eabi-gcc $MCU_FLAGS -c "$file" -o "$obj"
+        done
+        
+        echo "લિંકિંગ પ્રોસેસ શરૂ થઈ રહી છે..."
+        LINKER_SCRIPT=$(find . -name "*.ld" | head -n 1)
+        
+        if [ -z "$LINKER_SCRIPT" ]; then
+          echo "ભૂલ: પ્રોજેક્ટમાં લિંકર સ્ક્રિપ્ટ (.ld ફાઇલ) મળી નથી!"
+          exit 1
+        fi
+        
+        echo "Using Linker Script: $LINKER_SCRIPT"
+        
+        # બધી ઓબ્જેક્ટ ફાઇલોને લિંક કરીને .elf ફાઇલ બનાવવી
+        arm-none-eabi-gcc $MCU_FLAGS -T"$LINKER_SCRIPT" build_out/*.o -o build_out/firmware.elf -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs -lm
+        
+        echo "ફાઇનલ .hex અને .bin ફાઇલો જનરેટ થઈ રહી છે..."
+        arm-none-eabi-objcopy -O ihex build_out/firmware.elf build_out/firmware.hex
+        arm-none-eabi-objcopy -O binary build_out/firmware.elf build_out/firmware.bin
+        
+        echo "બિલ્ડ સફળ રહ્યું! ફાઇલો તૈયાર છે."
+
+    # ૪. જનરેટ થયેલી HEX અને BIN ફાઇલોને ગિટહબ આર્ટિફેક્ટ્સ પર અપલોડ કરવી
+    - name: Upload Output Firmware
+      uses: actions/upload-artifact@v4
+      with:
+        name: STM32F103-Firmware
+        path: |
+          build_out/firmware.hex
+          build_out/firmware.bin
+
